@@ -17,8 +17,14 @@ jobs:
       - name: Build iOS app
         run: make device
 
-      - name: Upload app
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/worse_query.app Payload/
+          /usr/bin/zip -r worse_query.ipa Payload
+
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: worse_query-iphoneos
-          path: build/DerivedData/Build/Products/Release-iphoneos/worse_query.app
+          name: worse_query-ipa
+          path: worse_query.ipa
