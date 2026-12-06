@@ -8,6 +8,7 @@
 import SwiftUI
 
 struct ContentView: View {
+    private let appGroupIdentifier = "group.cc.forcequit.worse-query"
     private let gameTargets = [
         (name: "Free Fire TH", bundleID: "com.dts.freefireth"),
         (name: "Free Fire MAX", bundleID: "com.dts.freefiremax"),
@@ -21,6 +22,10 @@ struct ContentView: View {
     @State private var isFindingTarget = false
     @State private var targetStatus = "Choose a game to locate its Documents folder."
     @State private var showInjectConfirmation = false
+
+    private var hasAppGroupAccess: Bool {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) != nil
+    }
     
     var body: some View {
         TabView {
@@ -48,14 +53,19 @@ struct ContentView: View {
                         .font(.system(.footnote, design: .monospaced))
                         .foregroundStyle(path.isEmpty ? .secondary : .primary)
                         .textSelection(.enabled)
+                    Label(
+                        hasAppGroupAccess ? "App Group sẵn sàng" : "Thiếu quyền App Group trong chữ ký ứng dụng",
+                        systemImage: hasAppGroupAccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(hasAppGroupAccess ? .green : .orange)
                 }
                 
                 Section("Escape") {
                     Button("Consume Sandbox Extension") {
                         sandboxHandle = consumeExtension(path)
                     }
-                    .disabled(path.isEmpty)
-                    .disabled(sandboxHandle ?? -255 > 0)
+                    .disabled(path.isEmpty || !hasAppGroupAccess || (sandboxHandle ?? -255) > 0)
                     
                     Button("Release Sandbox Extension") {
                         releaseExtension(sandboxHandle ?? -255)
@@ -77,7 +87,7 @@ struct ContentView: View {
                     } label: {
                         Label("Inject Patch Files", systemImage: "bolt.fill")
                     }
-                    .disabled(path.isEmpty || isFindingTarget)
+                    .disabled(path.isEmpty || isFindingTarget || !hasAppGroupAccess)
                 }
                 
                 Section("Enumeration") {
@@ -131,6 +141,9 @@ struct ContentView: View {
             }
             .onAppear() {
                 console.start()
+                if !hasAppGroupAccess {
+                    print("App Group \(appGroupIdentifier) is unavailable. Sign the app with a provisioning profile that includes this App Group entitlement.")
+                }
                 findTargetPath()
             }
             .onChange(of: selectedGame) { _, _ in findTargetPath() }

@@ -39,6 +39,19 @@ static NSString *containerPathFromProxy(id proxy) {
     return nil;
 }
 
+static NSString *validatedAppContainerPath(NSString *path) {
+    if (![path isKindOfClass:[NSString class]]) return nil;
+    NSString *canonical = path;
+    if ([canonical hasPrefix:@"/private/var/"]) {
+        canonical = [canonical substringFromIndex:@"/private".length];
+    }
+    NSString *prefix = @"/var/mobile/Containers/Data/Application/";
+    if (![canonical hasPrefix:prefix]) return nil;
+    NSString *uuid = [canonical substringFromIndex:prefix.length];
+    if ([uuid containsString:@"/"] || ![NSUUID UUIDWithString:uuid]) return nil;
+    return [@"/private" stringByAppendingString:canonical];
+}
+
 static NSString *launchServicesContainerPath(NSString *bundleID) {
     loadLaunchServices();
 
@@ -70,7 +83,7 @@ static NSString *launchServicesContainerPath(NSString *bundleID) {
 NSString *app_container_path_for_bundle_identifier(NSString *bundleID) {
     if (bundleID.length == 0) return nil;
 
-    NSString *launchServicesPath = launchServicesContainerPath(bundleID);
+    NSString *launchServicesPath = validatedAppContainerPath(launchServicesContainerPath(bundleID));
     if (launchServicesPath.length > 0) return launchServicesPath;
 
     static void *library = NULL;
@@ -115,8 +128,5 @@ NSString *app_container_path_for_bundle_identifier(NSString *bundleID) {
     NSString *path = rawPath ? [NSString stringWithUTF8String:rawPath] : nil;
     queryFree(query);
 
-    if ([path isEqualToString:@"/var"] || [path hasPrefix:@"/var/"]) {
-        path = [@"/private" stringByAppendingString:path];
-    }
-    return path.length ? path : nil;
+    return validatedAppContainerPath(path);
 }
