@@ -48,7 +48,7 @@ static NSString *validatedAppContainerPath(NSString *path) {
     NSString *prefix = @"/var/mobile/Containers/Data/Application/";
     if (![canonical hasPrefix:prefix]) return nil;
     NSString *uuid = [canonical substringFromIndex:prefix.length];
-    if ([uuid containsString:@"/"] || ![NSUUID UUIDWithString:uuid]) return nil;
+    if ([uuid containsString:@"/"] || ![[NSUUID alloc] initWithUUIDString:uuid]) return nil;
     return [@"/private" stringByAppendingString:canonical];
 }
 
