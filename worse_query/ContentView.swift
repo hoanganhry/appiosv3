@@ -23,6 +23,7 @@ struct ContentView: View {
     @State private var showInjectConfirmation = false
     
     var body: some View {
+        TabView {
         NavigationStack {
             Form {
                 Section("Target Game") {
@@ -133,6 +134,11 @@ struct ContentView: View {
                 findTargetPath()
             }
             .onChange(of: selectedGame) { _, _ in findTargetPath() }
+        }
+        .tabItem { Label("Inject", systemImage: "bolt.fill") }
+
+        FilesTabView()
+            .tabItem { Label("Tệp", systemImage: "folder.fill") }
         }
     }
 
@@ -358,4 +364,146 @@ struct ContentView: View {
         worse_query_release(handle)
         print("released sandbox extension!")
     }
+}
+
+private struct FilesTabView: View {
+    private let targets = [
+        (name: "Free Fire TH", bundleID: "com.dts.freefireth"),
+        (name: "Free Fire MAX", bundleID: "com.dts.freefiremax"),
+        (name: "Free Fire VN", bundleID: "com.garena.ffvn")
+    ]
+
+    @State private var reports: [AppFileReport] = []
+    @State private var isLoading = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if isLoading && reports.isEmpty {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Đang kiểm tra ứng dụng…")
+                    }
+                }
+
+                ForEach(reports) { report in
+                    Section(report.name) {
+                        Label(report.containerStatus, systemImage: report.containerFound ? "checkmark.circle.fill" : "xmark.circle")
+                            .foregroundStyle(report.containerFound ? .green : .secondary)
+
+                        if report.containerFound {
+                            Label(report.accessStatus, systemImage: report.accessGranted ? "lock.open.fill" : "lock.fill")
+                                .foregroundStyle(report.accessGranted ? .green : .orange)
+
+                            if report.fileNames.isEmpty {
+                                Text(report.documentsStatus)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ForEach(report.fileNames, id: \.self) { fileName in
+                                    Label(fileName, systemImage: fileName == "Assembly-CSharp-patch.bytes" || fileName == "localConfig.json" ? "doc.fill" : "doc")
+                                        .font(.system(.footnote, design: .monospaced))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if reports.isEmpty && !isLoading {
+                    ContentUnavailableView("Chưa có dữ liệu", systemImage: "folder", description: Text("Nhấn Làm mới để kiểm tra các game."))
+                }
+            }
+            .navigationTitle("Tệp")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        refresh()
+                    } label: {
+                        if isLoading {
+                            ProgressView()
+                        } else {
+                            Label("Làm mới", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(isLoading)
+                }
+            }
+            .onAppear {
+                if reports.isEmpty { refresh() }
+            }
+            .refreshable { refresh() }
+        }
+    }
+
+    private func refresh() {
+        guard !isLoading else { return }
+        isLoading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fileManager = FileManager.default
+            var foundReports: [AppFileReport] = []
+
+            for target in targets {
+                guard let containerPath = app_container_path_for_bundle_identifier(target.bundleID) else {
+                    foundReports.append(AppFileReport(
+                        id: target.bundleID,
+                        name: target.name,
+                        containerFound: false,
+                        containerStatus: "Chưa tìm thấy container",
+                        accessGranted: false,
+                        accessStatus: "Chưa kiểm tra quyền",
+                        documentsStatus: "",
+                        fileNames: []
+                    ))
+                    continue
+                }
+
+                let handle = worse_query(containerPath, "group.cc.forcequit.worse-query", false, true)
+                guard handle > 0 else {
+                    foundReports.append(AppFileReport(
+                        id: target.bundleID,
+                        name: target.name,
+                        containerFound: true,
+                        containerStatus: "Đã tìm thấy container",
+                        accessGranted: false,
+                        accessStatus: "Không cấp được quyền đọc",
+                        documentsStatus: "",
+                        fileNames: []
+                    ))
+                    continue
+                }
+                defer { worse_query_release(handle) }
+
+                let documentsURL = URL(fileURLWithPath: containerPath, isDirectory: true)
+                    .appendingPathComponent("Documents", isDirectory: true)
+                let names = (try? fileManager.contentsOfDirectory(atPath: documentsURL.path))?.sorted() ?? []
+                let documentsExists = fileManager.fileExists(atPath: documentsURL.path)
+                foundReports.append(AppFileReport(
+                    id: target.bundleID,
+                    name: target.name,
+                    containerFound: true,
+                    containerStatus: "Đã tìm thấy container",
+                    accessGranted: true,
+                    accessStatus: "Đã cấp quyền đọc",
+                    documentsStatus: documentsExists ? "Thư mục Documents trống" : "Game chưa tạo thư mục Documents",
+                    fileNames: names
+                ))
+            }
+
+            DispatchQueue.main.async {
+                reports = foundReports
+                isLoading = false
+            }
+        }
+    }
+}
+
+private struct AppFileReport: Identifiable {
+    let id: String
+    let name: String
+    let containerFound: Bool
+    let containerStatus: String
+    let accessGranted: Bool
+    let accessStatus: String
+    let documentsStatus: String
+    let fileNames: [String]
 }
