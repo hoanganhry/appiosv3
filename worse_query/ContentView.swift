@@ -54,7 +54,7 @@ struct ContentView: View {
                         .foregroundStyle(path.isEmpty ? .secondary : .primary)
                         .textSelection(.enabled)
                     Label(
-                        hasAppGroupAccess ? "App Group sẵn sàng" : "Thiếu quyền App Group trong chữ ký ứng dụng",
+                        hasAppGroupAccess ? "App Group sẵn sàng" : "App Group chưa khả dụng; xem Log sau khi thử thao tác",
                         systemImage: hasAppGroupAccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                     )
                     .font(.footnote)
@@ -65,7 +65,7 @@ struct ContentView: View {
                     Button("Consume Sandbox Extension") {
                         sandboxHandle = consumeExtension(path)
                     }
-                    .disabled(path.isEmpty || !hasAppGroupAccess || (sandboxHandle ?? -255) > 0)
+                    .disabled(path.isEmpty || (sandboxHandle ?? -255) > 0)
                     
                     Button("Release Sandbox Extension") {
                         releaseExtension(sandboxHandle ?? -255)
@@ -87,7 +87,7 @@ struct ContentView: View {
                     } label: {
                         Label("Inject Patch Files", systemImage: "bolt.fill")
                     }
-                    .disabled(path.isEmpty || isFindingTarget || !hasAppGroupAccess)
+                    .disabled(path.isEmpty || isFindingTarget)
                 }
                 
                 Section("Enumeration") {
