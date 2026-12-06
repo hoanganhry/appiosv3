@@ -146,34 +146,7 @@ struct ContentView: View {
 
         DispatchQueue.global(qos: .userInitiated).async {
             let files = FileManager.default
-            let baselineURL = files.temporaryDirectory.appendingPathComponent(".container_scan_\(UUID().uuidString)")
-            var baselineInode: UInt64 = 0
-            do {
-                try Data([0]).write(to: baselineURL, options: .atomic)
-                var info = stat()
-                guard stat(baselineURL.path, &info) == 0 else { throw CocoaError(.fileReadUnknown) }
-                baselineInode = info.st_ino
-                try files.removeItem(at: baselineURL)
-            } catch {
-                try? files.removeItem(at: baselineURL)
-                DispatchQueue.main.async {
-                    targetStatus = "Could not prepare the container scan: \(error.localizedDescription)"
-                    isFindingTarget = false
-                }
-                return
-            }
-
-            let containers = pathleak("/var/mobile/Containers/Data/Application", baselineInode) ?? []
-            var foundContainer: String?
-            for container in containers {
-                var identifier = [CChar](repeating: 0, count: 512)
-                let length = getxattr(container, "com.apple.containermanager.identifier", &identifier, 511, 0, 0)
-                guard length > 0, String(cString: identifier) == bundleID else { continue }
-                if files.fileExists(atPath: container) {
-                    foundContainer = container
-                    break
-                }
-            }
+            let foundContainer = app_container_path_for_bundle_identifier(bundleID)
 
             DispatchQueue.main.async {
                 targetContainerPath = foundContainer ?? ""
@@ -182,7 +155,7 @@ struct ContentView: View {
                         .appendingPathComponent("Documents", isDirectory: true).path
                 } ?? ""
                 targetStatus = foundContainer == nil
-                    ? "Game container not found. Make sure the game is installed, then tap Find."
+                    ? "Could not locate the game container. Confirm the game is installed, then tap Find."
                     : "Game container found."
                 isFindingTarget = false
                 if !path.isEmpty { print("Target Documents: \(path)") }
@@ -194,7 +167,7 @@ struct ContentView: View {
         let accessPath = targetContainerPath.isEmpty
             ? URL(fileURLWithPath: folderPath, isDirectory: true).deletingLastPathComponent().path
             : targetContainerPath
-        let handle = (sandboxHandle ?? -255) > 0 ? (sandboxHandle ?? -255) : consumeExtension(accessPath)
+        let handle = (sandboxHandle ?? -255) > 0 ? (sandboxHandle ?? -255) : consumeExtension(accessPath, createDirectory: true)
         guard handle > 0 else {
             print("Injection stopped: could not get access to the target folder.")
             return
@@ -344,7 +317,7 @@ struct ContentView: View {
         releaseExtension(handle)
     }
     
-    func consumeExtension(_ path: String) -> Int64 {
+    func consumeExtension(_ path: String, createDirectory: Bool = false) -> Int64 {
         if sandboxHandle ?? -255 > 0 {
             print("already consumed sandbox token!")
             return sandboxHandle ?? -255
@@ -352,9 +325,9 @@ struct ContentView: View {
         
         var handle: Int64 = -255
         if path.contains("/var/mobile/Containers/Shared/AppGroup") && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26 {
-            handle = worse_query(path, "group.cc.forcequit.worse-query", true, false)
+            handle = worse_query(path, "group.cc.forcequit.worse-query", true, createDirectory)
         } else {
-            handle = worse_query(path, "group.cc.forcequit.worse-query", false, false)
+            handle = worse_query(path, "group.cc.forcequit.worse-query", false, createDirectory)
         }
         switch handle {
         case -1:
