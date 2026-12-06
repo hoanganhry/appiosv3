@@ -458,10 +458,9 @@ private struct FilesTabView: View {
         guard !isLoading else { return }
         isLoading = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let rawEntries = installed_application_containers()
-            let loadedApplications = rawEntries.compactMap { entry -> InstalledAppContainer? in
-                guard let values = entry as? [String: String],
-                      let bundleID = values["bundleID"],
+            let rawEntries = installed_application_containers() ?? []
+            let loadedApplications = rawEntries.compactMap { values -> InstalledAppContainer? in
+                guard let bundleID = values["bundleID"],
                       let name = values["name"],
                       let path = values["containerPath"] else { return nil }
                 return InstalledAppContainer(bundleID: bundleID, name: name, containerPath: path)
