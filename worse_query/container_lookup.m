@@ -43,7 +43,9 @@ NSString *app_container_path_for_bundle_identifier(NSString *bundleID) {
     setClass(query, 2); // Application data container.
     xpc_object_t identifier = xpc_string_create(bundleID.UTF8String);
     setIdentifiers(query, identifier);
+#if !OS_OBJECT_USE_OBJC
     xpc_release(identifier);
+#endif
     setPart(query, 0); // Container root.
     setFlags(query, 0x100000000ULL);
 
