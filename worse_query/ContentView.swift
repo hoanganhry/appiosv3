@@ -8,19 +8,46 @@
 import SwiftUI
 
 struct ContentView: View {
+    private let gameTargets = [
+        (name: "Free Fire TH", bundleID: "com.dts.freefireth"),
+        (name: "Free Fire MAX", bundleID: "com.dts.freefiremax"),
+        (name: "Free Fire VN", bundleID: "com.garena.ffvn")
+    ]
     @StateObject private var console = Console()
     @State private var sandboxHandle: Int64?
-    @State private var path = "/private/var/mobile/Containers/Shared/AppGroup/"
+    @State private var selectedGame = "com.dts.freefireth"
+    @State private var path = ""
+    @State private var targetContainerPath = ""
+    @State private var isFindingTarget = false
+    @State private var targetStatus = "Choose a game to locate its Documents folder."
+    @State private var showInjectConfirmation = false
     
     var body: some View {
         NavigationStack {
             Form {
-                Section("Target Path") {
-                    TextField("Target", text: $path)
+                Section("Target Game") {
+                    Picker("Game", selection: $selectedGame) {
+                        ForEach(gameTargets, id: \.bundleID) { game in
+                            Text(game.name).tag(game.bundleID)
+                        }
+                    }
+                    .disabled(isFindingTarget || (sandboxHandle ?? -255) > 0)
+
+                    HStack {
+                        Text("Documents")
+                        Spacer()
+                        if isFindingTarget {
+                            ProgressView()
+                        } else {
+                            Button("Find") { findTargetPath() }
+                                .disabled((sandboxHandle ?? -255) > 0)
+                        }
+                    }
+                    Text(path.isEmpty ? targetStatus : path)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(path.isEmpty ? .secondary : .primary)
+                        .textSelection(.enabled)
                 }
-                .disabled(sandboxHandle ?? -255 > 0)
-                .disableAutocorrection(true)
-                .textInputAutocapitalization(.never)
                 
                 Section("Escape") {
                     Button("Consume Sandbox Extension") {
@@ -42,6 +69,15 @@ struct ContentView: View {
                     }
                 }
                 .disabled(path.isEmpty)
+
+                Section("Inject") {
+                    Button {
+                        showInjectConfirmation = true
+                    } label: {
+                        Label("Inject Patch Files", systemImage: "bolt.fill")
+                    }
+                    .disabled(path.isEmpty || isFindingTarget)
+                }
                 
                 Section("Enumeration") {
                     // Reliable, but insanely slow
@@ -80,9 +116,147 @@ struct ContentView: View {
             }
             .navigationTitle("worse_query")
             .navigationBarTitleDisplayMode(.inline)
+            .confirmationDialog(
+                "Inject patch files into this folder?",
+                isPresented: $showInjectConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Inject", role: .destructive) {
+                    injectPatchFiles(path)
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Assembly-CSharp-patch.bytes and localConfig.json will be written to the selected folder. Close the target app before injecting.")
+            }
             .onAppear() {
                 console.start()
+                findTargetPath()
             }
+            .onChange(of: selectedGame) { _, _ in findTargetPath() }
+        }
+    }
+
+    func findTargetPath() {
+        guard !isFindingTarget else { return }
+        isFindingTarget = true
+        path = ""
+        targetContainerPath = ""
+        targetStatus = "Searching installed game containers…"
+        let bundleID = selectedGame
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let files = FileManager.default
+            let baselineURL = files.temporaryDirectory.appendingPathComponent(".container_scan_\(UUID().uuidString)")
+            var baselineInode: UInt64 = 0
+            do {
+                try Data([0]).write(to: baselineURL, options: .atomic)
+                var info = stat()
+                guard stat(baselineURL.path, &info) == 0 else { throw CocoaError(.fileReadUnknown) }
+                baselineInode = info.st_ino
+                try files.removeItem(at: baselineURL)
+            } catch {
+                try? files.removeItem(at: baselineURL)
+                DispatchQueue.main.async {
+                    targetStatus = "Could not prepare the container scan: \(error.localizedDescription)"
+                    isFindingTarget = false
+                }
+                return
+            }
+
+            let containers = pathleak("/var/mobile/Containers/Data/Application", baselineInode) ?? []
+            var foundContainer: String?
+            for container in containers {
+                var identifier = [CChar](repeating: 0, count: 512)
+                let length = getxattr(container, "com.apple.containermanager.identifier", &identifier, 511, 0, 0)
+                guard length > 0, String(cString: identifier) == bundleID else { continue }
+                if files.fileExists(atPath: container) {
+                    foundContainer = container
+                    break
+                }
+            }
+
+            DispatchQueue.main.async {
+                targetContainerPath = foundContainer ?? ""
+                path = foundContainer.map {
+                    URL(fileURLWithPath: $0, isDirectory: true)
+                        .appendingPathComponent("Documents", isDirectory: true).path
+                } ?? ""
+                targetStatus = foundContainer == nil
+                    ? "Game container not found. Make sure the game is installed, then tap Find."
+                    : "Game container found."
+                isFindingTarget = false
+                if !path.isEmpty { print("Target Documents: \(path)") }
+            }
+        }
+    }
+
+    func injectPatchFiles(_ folderPath: String) {
+        let accessPath = targetContainerPath.isEmpty
+            ? URL(fileURLWithPath: folderPath, isDirectory: true).deletingLastPathComponent().path
+            : targetContainerPath
+        let handle = (sandboxHandle ?? -255) > 0 ? (sandboxHandle ?? -255) : consumeExtension(accessPath)
+        guard handle > 0 else {
+            print("Injection stopped: could not get access to the target folder.")
+            return
+        }
+
+        defer {
+            releaseExtension(handle)
+            sandboxHandle = -255
+        }
+
+        guard let bundleURL = Bundle.main.url(forResource: "PatchData", withExtension: "bundle"),
+              let patchURL = Bundle(url: bundleURL)?.url(forResource: "Assembly-CSharp-patch", withExtension: "bytes"),
+              let configURL = Bundle(url: bundleURL)?.url(forResource: "localConfig", withExtension: "json") else {
+            print("PatchData.bundle or one of its files is missing from the app.")
+            return
+        }
+
+        let fileManager = FileManager.default
+        let targetDirectory = URL(fileURLWithPath: folderPath, isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: targetDirectory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+
+            let payloads: [(source: URL, name: String)] = [
+                (patchURL, "Assembly-CSharp-patch.bytes"),
+                (configURL, "localConfig.json")
+            ]
+            var originals: [(url: URL, data: Data?)] = []
+            for payload in payloads {
+                let destination = targetDirectory.appendingPathComponent(payload.name)
+                let existing = fileManager.fileExists(atPath: destination.path) ? try Data(contentsOf: destination) : nil
+                originals.append((destination, existing))
+            }
+
+            var attempted: Int = 0
+            do {
+                for (index, payload) in payloads.enumerated() {
+                    let destination = originals[index].url
+                    let sourceData = try Data(contentsOf: payload.source)
+                    try sourceData.write(to: destination, options: .atomic)
+                    attempted = index + 1
+                    guard try Data(contentsOf: destination) == sourceData else {
+                        throw CocoaError(.fileWriteCorruptFile)
+                    }
+                }
+            } catch {
+                for index in (0..<attempted).reversed() {
+                    let original = originals[index]
+                    if let data = original.data {
+                        try? data.write(to: original.url, options: .atomic)
+                    } else {
+                        try? fileManager.removeItem(at: original.url)
+                    }
+                }
+                throw error
+            }
+            print("Injected \(payloads.count) patch files into \(targetDirectory.path)")
+        } catch {
+            print("Patch injection failed: \(error.localizedDescription)")
         }
     }
     
