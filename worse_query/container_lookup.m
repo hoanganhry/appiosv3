@@ -80,6 +80,42 @@ static NSString *launchServicesContainerPath(NSString *bundleID) {
     return nil;
 }
 
+NSArray<NSDictionary<NSString *, NSString *> *> *installed_application_containers(void) {
+    loadLaunchServices();
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    id workspace = callObjectSelector(workspaceClass, @"defaultWorkspace");
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *entries = [NSMutableDictionary dictionary];
+
+    for (NSString *listName in @[@"allApplications", @"allInstalledApplications"]) {
+        id applications = callObjectSelector(workspace, listName);
+        if (![applications isKindOfClass:[NSArray class]]) continue;
+
+        for (id application in (NSArray *)applications) {
+            id rawIdentifier = callObjectSelector(application, @"bundleIdentifier") ?:
+                callObjectSelector(application, @"applicationIdentifier");
+            if (![rawIdentifier isKindOfClass:[NSString class]] || [rawIdentifier length] == 0) continue;
+            NSString *bundleID = rawIdentifier;
+            NSString *path = app_container_path_for_bundle_identifier(bundleID);
+            if (path.length == 0) continue;
+
+            id rawName = callObjectSelector(application, @"localizedName") ?:
+                callObjectSelector(application, @"localizedShortName");
+            NSString *name = [rawName isKindOfClass:[NSString class]] && [rawName length] > 0
+                ? rawName : bundleID;
+            entries[bundleID] = @{
+                @"bundleID": bundleID,
+                @"name": name,
+                @"containerPath": path
+            };
+        }
+        if (entries.count > 0) break;
+    }
+
+    return [[entries allValues] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *left, NSDictionary *right) {
+        return [left[@"name"] localizedCaseInsensitiveCompare:right[@"name"]];
+    }];
+}
+
 NSString *app_container_path_for_bundle_identifier(NSString *bundleID) {
     if (bundleID.length == 0) return nil;
 
