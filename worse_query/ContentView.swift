@@ -240,7 +240,7 @@ struct ContentView: View {
                     try sourceData.write(to: destination, options: .atomic)
                     attempted = index + 1
                     guard try Data(contentsOf: destination) == sourceData else {
-                        throw CocoaError(.fileWriteCorruptFile)
+                        throw CocoaError(.fileWriteUnknown)
                     }
                 }
             } catch {
