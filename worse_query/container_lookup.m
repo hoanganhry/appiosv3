@@ -1,5 +1,7 @@
 #import "container_lookup.h"
 #import <dlfcn.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 #import <xpc/xpc.h>
 
 typedef void *(*ContainerQueryCreate)(void);
@@ -9,8 +11,67 @@ typedef void *(*ContainerQueryGetResult)(void *);
 typedef const char *(*ContainerObjectGetPath)(void *);
 typedef void (*ContainerQueryFree)(void *);
 
+static void loadLaunchServices(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        const char *frameworks[] = {
+            "/System/Library/Frameworks/CoreServices.framework/CoreServices",
+            "/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices"
+        };
+        for (NSUInteger index = 0; index < sizeof(frameworks) / sizeof(frameworks[0]); index++) {
+            if (dlopen(frameworks[index], RTLD_LAZY | RTLD_GLOBAL)) break;
+        }
+    });
+}
+
+static id callObjectSelector(id object, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    if (!object || ![object respondsToSelector:selector]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(object, selector);
+}
+
+static NSString *containerPathFromProxy(id proxy) {
+    for (NSString *name in @[@"dataContainerURL", @"containerURL"]) {
+        id value = callObjectSelector(proxy, name);
+        NSString *path = [value isKindOfClass:[NSURL class]] ? [value path] : value;
+        if ([path isKindOfClass:[NSString class]] && path.length > 0) return path;
+    }
+    return nil;
+}
+
+static NSString *launchServicesContainerPath(NSString *bundleID) {
+    loadLaunchServices();
+
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    id workspace = callObjectSelector(workspaceClass, @"defaultWorkspace");
+    for (NSString *listName in @[@"allApplications", @"allInstalledApplications"]) {
+        id applications = callObjectSelector(workspace, listName);
+        if (![applications isKindOfClass:[NSArray class]]) continue;
+        for (id application in (NSArray *)applications) {
+            id identifier = callObjectSelector(application, @"bundleIdentifier") ?:
+                callObjectSelector(application, @"applicationIdentifier");
+            if ([identifier isEqual:bundleID]) {
+                NSString *path = containerPathFromProxy(application);
+                if (path.length > 0) return path;
+            }
+        }
+    }
+
+    Class proxyClass = NSClassFromString(@"LSApplicationProxy");
+    SEL proxySelector = NSSelectorFromString(@"applicationProxyForIdentifier:");
+    if ([proxyClass respondsToSelector:proxySelector]) {
+        id proxy = ((id (*)(id, SEL, id))objc_msgSend)(proxyClass, proxySelector, bundleID);
+        NSString *path = containerPathFromProxy(proxy);
+        if (path.length > 0) return path;
+    }
+    return nil;
+}
+
 NSString *app_container_path_for_bundle_identifier(NSString *bundleID) {
     if (bundleID.length == 0) return nil;
+
+    NSString *launchServicesPath = launchServicesContainerPath(bundleID);
+    if (launchServicesPath.length > 0) return launchServicesPath;
 
     static void *library = NULL;
     static ContainerQueryCreate queryCreate;
